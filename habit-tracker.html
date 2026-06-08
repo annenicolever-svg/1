@@ -1,0 +1,519 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Habit Tracker</title>
+<link href="https://fonts.googleapis.com/css2?family=Great+Vibes&family=Cormorant+Garamond:ital,wght@0,400;1,400&family=Cinzel:wght@400;600&family=Nunito:wght@200;300;400&display=swap" rel="stylesheet">
+<style>
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body {
+  background: #0b0d13;
+  color: #ffffff;
+  font-family: 'Nunito', sans-serif;
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 36px 20px 56px;
+  background-image:
+    radial-gradient(ellipse at 12% 18%, rgba(60,100,145,0.10) 0%, transparent 52%),
+    radial-gradient(ellipse at 88% 82%, rgba(155,65,85,0.09) 0%, transparent 52%);
+}
+h1.page-title {
+  font-family: 'Great Vibes', cursive;
+  font-size: 68px;
+  letter-spacing: 2px;
+  color: #ffffff;
+  text-shadow:
+    0 0 40px rgba(180,150,90,0.35),
+    0 0 80px rgba(74,127,165,0.18);
+  margin-bottom: 18px;
+  line-height: 1;
+}
+.legend-wrap {
+  display: flex; gap: 20px; justify-content: center;
+  margin-top: 22px; flex-wrap: wrap;
+}
+.legend-item {
+  display: flex; align-items: center; gap: 7px;
+  font-family: 'Cinzel', serif; font-size: 10px;
+  letter-spacing: 1.5px; text-transform: uppercase;
+  color: rgba(255,255,255,0.55);
+}
+.legend-box { width: 12px; height: 12px; border-radius: 3px; }
+.dl-btn {
+  margin-top: 22px; padding: 10px 32px;
+  background: transparent;
+  border: 1px solid rgba(255,255,255,0.18);
+  color: rgba(255,255,255,0.45);
+  font-family: 'Cinzel', serif; font-size: 9px;
+  letter-spacing: 3px; text-transform: uppercase;
+  cursor: pointer; border-radius: 2px; transition: all 0.22s;
+}
+.dl-btn:hover {
+  border-color: rgba(255,255,255,0.5);
+  color: rgba(255,255,255,0.9);
+  background: rgba(255,255,255,0.03);
+}
+input::placeholder { color: rgba(255,255,255,0.22); font-style: italic; }
+</style>
+</head>
+<body>
+<h1 class="page-title">Habit Tracker</h1>
+<svg id="main-svg" xmlns="http://www.w3.org/2000/svg" style="overflow:visible; display:block;"></svg>
+
+<div class="legend-wrap">
+  <div class="legend-item"><div class="legend-box" style="background:#4a7fa5"></div>Accomplished</div>
+  <div class="legend-item"><div class="legend-box" style="background:#b55c6e"></div>Not Done</div>
+  <div class="legend-item"><div class="legend-box" style="background:#c9963a"></div>Half Done</div>
+  <div class="legend-item"><div class="legend-box" style="background:#4a4f5c"></div>Inactive Day</div>
+</div>
+<div style="display:flex;gap:12px;align-items:center;margin-top:22px;flex-wrap:wrap;justify-content:center;">
+  <button class="dl-btn" onclick="downloadFile()" style="margin-top:0;">Download</button>
+  <button class="dl-btn" onclick="resetAll()" style="margin-top:0;border-color:rgba(181,92,110,0.35);color:rgba(181,92,110,0.6);">Reset All</button>
+  <span id="save-toast" style="font-family:'Cinzel',serif;font-size:9px;letter-spacing:2px;color:rgba(100,200,130,0.0);transition:color 0.3s;text-transform:uppercase;">Saved</span>
+</div>
+
+<script>
+// ═══════════════════════════════════════════
+//  CONSTANTS
+// ═══════════════════════════════════════════
+const NUM_GOALS   = 8;
+const NUM_DAYS    = 31;
+const DAY_GAP_DEG = 0.55;
+
+// Gap: opens upper-left. Day 1 starts at 270° (straight up).
+const GAP_END_DEG   = 270;
+const GAP_SIZE_DEG  = 72;
+const GAP_START_DEG = GAP_END_DEG - GAP_SIZE_DEG; // 198°
+const ARC_SPAN      = 360 - GAP_SIZE_DEG;          // 288°
+const DEG_PER_DAY   = ARC_SPAN / NUM_DAYS;
+
+// Ring sizing
+const INNER_R  = 82;
+const RING_H   = 19;
+const RING_GAP = 2;
+
+// Layout: full SVG wider to fit side panels
+const SVG_W = 1080, SVG_H = 580;
+// Circle center
+const CX = 355, CY = 295;
+// Daily goal rows
+const ROW_LEFT_X = 48;
+
+// Side panels (right of circle)
+const PANEL_X     = CX + 20;   // left edge of right panels (just right of circle label area)
+const PANEL_GAP   = 20;        // gap between the two panels vertically
+const TEXT_WHITE  = '#ffffff';
+const TEXT_DIM    = 'rgba(255,255,255,0.55)';
+const BORDER_COL  = 'rgba(255,255,255,0.12)';
+const CELL_FILL   = 'rgba(255,255,255,0.03)';
+const HEAD_FILL   = 'rgba(255,255,255,0.06)';
+
+// ── SVG helpers ──────────────────────────────
+const NS  = 'http://www.w3.org/2000/svg';
+const svg = document.getElementById('main-svg');
+svg.setAttribute('viewBox', `0 0 ${SVG_W} ${SVG_H}`);
+svg.setAttribute('width', SVG_W);
+svg.setAttribute('height', SVG_H);
+
+const rad = d => d * Math.PI / 180;
+const pt  = (r, deg) => [CX + r*Math.cos(rad(deg)), CY + r*Math.sin(rad(deg))];
+
+function annularSector(r1, r2, a1, a2) {
+  const span  = ((a2 - a1) + 360) % 360;
+  const large = span > 180 ? 1 : 0;
+  const [x1,y1] = pt(r2, a1), [x2,y2] = pt(r2, a2);
+  const [x3,y3] = pt(r1, a2), [x4,y4] = pt(r1, a1);
+  return `M${x1},${y1} A${r2},${r2},0,${large},1,${x2},${y2} L${x3},${y3} A${r1},${r1},0,${large},0,${x4},${y4} Z`;
+}
+
+function mkEl(tag, attrs, txt) {
+  const e = document.createElementNS(NS, tag);
+  for (const [k,v] of Object.entries(attrs)) e.setAttribute(k,v);
+  if (txt != null) e.textContent = txt;
+  return e;
+}
+
+function ringOuter(g) { return INNER_R + (NUM_GOALS - g) * (RING_H + RING_GAP); }
+function ringInner(g) { return ringOuter(g) - RING_H; }
+const OUTER_R = ringOuter(0);
+
+// ── state ────────────────────────────────────
+const FILLS = [
+  'rgba(255,255,255,0.045)',
+  '#4a7fa5', '#b55c6e', '#c9963a', '#4a4f5c'
+];
+const dailyState = Array.from({length:NUM_GOALS}, ()=>new Array(NUM_DAYS).fill(0));
+
+// ── localStorage auto-save / auto-load ───────
+const LS_KEY = 'habitTracker_v1';
+
+function saveAll() {
+  try {
+    const goals = Array.from({length:NUM_GOALS}, (_,i)=>{ const e=document.getElementById('gi-'+i); return e?e.value:''; });
+    const mt = document.getElementById('month-text');
+    const yf = document.getElementById('year-field');
+    const wg=[], mg=[];
+    for(let r=0;r<6;r++){
+      const wRow=[], mRow=[];
+      const wrl=document.getElementById('wg-rl-'+r), mrl=document.getElementById('mg-rl-'+r);
+      wRow.push(wrl?wrl.value:''); mRow.push(mrl?mrl.value:'');
+      for(let c=0;c<12;c++){const e=document.getElementById('wg-'+r+'-'+c); wRow.push(e?e.value:'');}
+      const me=document.getElementById('mg-'+r+'-0'); mRow.push(me?me.value:'');
+      wg.push(wRow); mg.push(mRow);
+    }
+    localStorage.setItem(LS_KEY, JSON.stringify({
+      dailyState, goals,
+      month: mt?mt.textContent:'Month Of',
+      year:  yf?yf.value:'2026',
+      wg, mg
+    }));
+    const toast=document.getElementById('save-toast');
+    if(toast){ toast.style.color='rgba(100,200,130,0.85)'; clearTimeout(toast._t); toast._t=setTimeout(()=>{ toast.style.color='rgba(100,200,130,0)'; },1300); }
+  } catch(e){}
+}
+
+function loadAll() {
+  try {
+    const raw=localStorage.getItem(LS_KEY); if(!raw) return;
+    const d=JSON.parse(raw);
+    if(d.dailyState) d.dailyState.forEach((row,g)=>{ row.forEach((val,day)=>{ if(val){ dailyState[g][day]=val; const p=document.querySelector('[data-g="'+g+'"][data-d="'+day+'"]'); if(p) p.setAttribute('fill',FILLS[val]); } }); });
+    if(d.month){ const mt=document.getElementById('month-text'),ms=document.getElementById('month-select'); if(mt)mt.textContent=d.month; if(ms)for(let i=0;i<ms.options.length;i++){if(ms.options[i].text===d.month){ms.selectedIndex=i;break;}} }
+    if(d.year){ const yf=document.getElementById('year-field'); if(yf)yf.value=d.year; }
+    if(d.goals) d.goals.forEach((v,i)=>{ const e=document.getElementById('gi-'+i); if(e)e.value=v; });
+    if(d.wg) d.wg.forEach((row,r)=>{ const rl=document.getElementById('wg-rl-'+r); if(rl)rl.value=row[0]||''; for(let c=0;c<12;c++){const e=document.getElementById('wg-'+r+'-'+c);if(e)e.value=row[c+1]||'';} });
+    if(d.mg) d.mg.forEach((row,r)=>{ const rl=document.getElementById('mg-rl-'+r); if(rl)rl.value=row[0]||''; const e=document.getElementById('mg-'+r+'-0'); if(e)e.value=row[1]||''; });
+  } catch(e){}
+}
+
+// ═══════════════════════════════════════════
+//  DRAW CIRCLE
+// ═══════════════════════════════════════════
+
+// Background ring arcs
+for (let g = 0; g < NUM_GOALS; g++) {
+  svg.appendChild(mkEl('path', {
+    d: annularSector(ringInner(g), ringOuter(g), GAP_END_DEG, GAP_START_DEG + 360),
+    fill: 'rgba(255,255,255,0.022)',
+    stroke: BORDER_COL, 'stroke-width':'0.5'
+  }));
+}
+
+// Day cells
+for (let g = 0; g < NUM_GOALS; g++) {
+  for (let d = 0; d < NUM_DAYS; d++) {
+    const a1 = GAP_END_DEG + d*DEG_PER_DAY + DAY_GAP_DEG/2;
+    const a2 = GAP_END_DEG + (d+1)*DEG_PER_DAY - DAY_GAP_DEG/2;
+    const p  = mkEl('path', {
+      d: annularSector(ringInner(g), ringOuter(g), a1, a2),
+      fill: FILLS[0], stroke:'rgba(255,255,255,0.08)', 'stroke-width':'0.4',
+      'data-g':g, 'data-d':d
+    });
+    p.style.cursor = 'pointer';
+    p.style.transition = 'fill 0.12s';
+    p.addEventListener('click', ()=>{
+      dailyState[g][d] = (dailyState[g][d]+1) % FILLS.length;
+      p.setAttribute('fill', FILLS[dailyState[g][d]]);
+      saveAll();
+    });
+    p.addEventListener('mouseenter', ()=>{ if(!dailyState[g][d]) p.setAttribute('fill','rgba(255,255,255,0.11)'); });
+    p.addEventListener('mouseleave', ()=>{ if(!dailyState[g][d]) p.setAttribute('fill',FILLS[0]); });
+    svg.appendChild(p);
+  }
+}
+
+// Day labels
+const LABEL_R = OUTER_R + 13;
+for (let d = 0; d < NUM_DAYS; d++) {
+  const mid = GAP_END_DEG + d*DEG_PER_DAY + DEG_PER_DAY/2;
+  const [x,y] = pt(LABEL_R, mid);
+  svg.appendChild(mkEl('text', {
+    x, y, 'text-anchor':'middle', 'dominant-baseline':'middle',
+    'font-family':'Cinzel,serif', 'font-size':'10','font-weight':'700',
+    fill: TEXT_WHITE,
+    transform:`rotate(${mid+90},${x},${y})`
+  }, d+1));
+}
+
+// ── Daily Goal rows ──────────────────────────
+for (let g = 0; g < NUM_GOALS; g++) {
+  const ro   = ringOuter(g), ri = ringInner(g);
+  const yTop = CY - ro;
+  const yBot = CY - ri - RING_GAP;
+  const rowH = yBot - yTop;
+  const rowW = CX - ROW_LEFT_X;
+
+  svg.appendChild(mkEl('rect', {
+    x:ROW_LEFT_X, y:yTop, width:rowW, height:rowH,
+    fill:'rgba(255,255,255,0.03)', stroke:BORDER_COL, 'stroke-width':'0.5'
+  }));
+  svg.appendChild(mkEl('text', {
+    x:ROW_LEFT_X+11, y:yTop+rowH/2,
+    'text-anchor':'middle','dominant-baseline':'middle',
+    'font-family':'Cinzel,serif','font-size':'11', fill:TEXT_WHITE
+  }, `${g+1}.`));
+
+  const fo  = document.createElementNS(NS,'foreignObject');
+  fo.setAttribute('x', ROW_LEFT_X+21);
+  fo.setAttribute('y', yTop);
+  fo.setAttribute('width', rowW-26);
+  fo.setAttribute('height', rowH);
+  const inp = document.createElement('input');
+  inp.type='text'; inp.id=`gi-${g}`; inp.placeholder=`Goal ${g+1}`;
+  inp.style.cssText='background:none;border:none;outline:none;color:#ffffff;font-family:Nunito,sans-serif;font-size:13px;font-weight:300;width:100%;height:100%;padding:0 4px;caret-color:rgba(180,150,80,0.9)';
+  fo.appendChild(inp); svg.appendChild(fo);
+}
+
+// Daily Goals heading
+const topY = CY - OUTER_R;
+svg.appendChild(mkEl('text', {
+  x: ROW_LEFT_X + (CX-ROW_LEFT_X)/2, y: topY-10,
+  'text-anchor':'middle','font-family':'Cinzel,serif',
+  'font-size':'12','letter-spacing':'2.5', fill:TEXT_WHITE
+}, 'DAILY GOALS'));
+
+// ── Center: Month + Year ─────────────────────
+const foW = INNER_R*1.6, foH = 65;
+const cfo = document.createElementNS(NS,'foreignObject');
+cfo.setAttribute('x', CX-foW/2); cfo.setAttribute('y', CY-foH/2);
+cfo.setAttribute('width', foW);  cfo.setAttribute('height', foH);
+cfo.innerHTML=`<div xmlns="http://www.w3.org/1999/xhtml" style="display:flex;flex-direction:column;align-items:center;gap:5px;width:100%;height:100%;justify-content:center;">
+  <div style="position:relative;display:inline-flex;align-items:center;justify-content:center;">
+    <span id="month-text" style="font-family:'Cormorant Garamond',serif;font-style:italic;font-size:27px;font-weight:600;color:#ffffff;cursor:pointer;user-select:none;white-space:nowrap;transition:color 0.2s;">Month Of</span>
+    <select id="month-select" style="position:absolute;inset:0;opacity:0;cursor:pointer;font-size:16px;width:100%;height:100%;">
+      <option value="Month Of">Month Of</option>
+      <option>January</option><option>February</option><option>March</option>
+      <option>April</option><option>May</option><option>June</option>
+      <option>July</option><option>August</option><option>September</option>
+      <option>October</option><option>November</option><option>December</option>
+    </select>
+  </div>
+  <input id="year-field" type="text" maxlength="4" value="2026" style="background:none;border:none;border-bottom:1px solid rgba(255,255,255,0.18);color:rgba(255,255,255,0.55);font-family:'Cinzel',serif;font-size:9px;letter-spacing:3px;text-align:center;width:50px;outline:none;caret-color:rgba(180,150,80,0.9);"/>
+</div>`;
+svg.appendChild(cfo);
+setTimeout(()=>{
+  const ms=document.getElementById('month-select'),mt=document.getElementById('month-text');
+  if(ms&&mt) ms.addEventListener('change',()=>{ mt.textContent=ms.value||'Month Of'; saveAll(); });
+  const yf=document.getElementById('year-field');
+  if(yf) yf.addEventListener('input', saveAll);
+  // load saved data into all fields
+  loadAll();
+  // wire auto-save to all text inputs (daily goals, tables) — after loadAll so we don't overwrite restored values
+  setTimeout(()=>{
+    document.querySelectorAll('input[id^="gi-"], input[id^="wg-"], input[id^="mg-"]').forEach(inp=>{
+      inp.addEventListener('input', saveAll);
+    });
+  }, 100);
+},80);
+
+// ═══════════════════════════════════════════
+//  HELPER: draw a side table (returns bottom y)
+// ═══════════════════════════════════════════
+function drawTable({title, x, y, w, colHeaders, numRows, inputPrefix, rowLabelW=18}) {
+  const HEADER_H = 20;
+  const ROW_H    = 20;
+  const TITLE_H  = 18;
+
+  // Title
+  svg.appendChild(mkEl('text',{
+    x: x + w/2, y: y + TITLE_H - 4,
+    'text-anchor':'middle','font-family':'Cinzel,serif',
+    'font-size':'12','letter-spacing':'2', fill: TEXT_WHITE
+  }, title));
+
+  const tblY = y + TITLE_H + 2;
+  const totalH = HEADER_H + numRows * ROW_H;
+  const colCount = colHeaders.length;
+
+  // Row label column width + col widths
+  const colW = (w - rowLabelW) / colCount;
+
+  // Outer border
+  svg.appendChild(mkEl('rect',{
+    x, y:tblY, width:w, height:totalH,
+    fill:'none', stroke:BORDER_COL,'stroke-width':'0.8', rx:'2'
+  }));
+
+  // Header background
+  svg.appendChild(mkEl('rect',{
+    x, y:tblY, width:w, height:HEADER_H,
+    fill: HEAD_FILL, stroke:'none'
+  }));
+
+  // Column headers
+  colHeaders.forEach((h, ci) => {
+    const cx2 = x + rowLabelW + ci*colW + colW/2;
+    svg.appendChild(mkEl('text',{
+      x:cx2, y:tblY + HEADER_H/2,
+      'text-anchor':'middle','dominant-baseline':'middle',
+      'font-family':'Cinzel,serif','font-size':'11','letter-spacing':'1',
+      fill: TEXT_WHITE
+    }, h));
+  });
+
+  // Horizontal lines between rows
+  for (let r = 0; r <= numRows; r++) {
+    const lineY = tblY + HEADER_H + r*ROW_H;
+    svg.appendChild(mkEl('line',{
+      x1:x, y1:lineY, x2:x+w, y2:lineY,
+      stroke:BORDER_COL,'stroke-width':'0.5'
+    }));
+  }
+
+  // Vertical divider after row-label col
+  svg.appendChild(mkEl('line',{
+    x1:x+rowLabelW, y1:tblY, x2:x+rowLabelW, y2:tblY+totalH,
+    stroke:BORDER_COL,'stroke-width':'0.5'
+  }));
+
+  // Vertical lines between columns
+  for (let ci = 1; ci < colCount; ci++) {
+    const lx = x + rowLabelW + ci*colW;
+    svg.appendChild(mkEl('line',{
+      x1:lx, y1:tblY, x2:lx, y2:tblY+totalH,
+      stroke:BORDER_COL,'stroke-width':'0.5'
+    }));
+  }
+
+  // Row label inputs + cell inputs
+  for (let r = 0; r < numRows; r++) {
+    const rowY = tblY + HEADER_H + r*ROW_H;
+
+    // Row label input (left narrow col)
+    const rfo = document.createElementNS(NS,'foreignObject');
+    rfo.setAttribute('x', x+1); rfo.setAttribute('y', rowY+1);
+    rfo.setAttribute('width', rowLabelW-2); rfo.setAttribute('height', ROW_H-2);
+    const ri = document.createElement('input');
+    ri.type='text'; ri.id=`${inputPrefix}-rl-${r}`;
+    ri.style.cssText='background:none;border:none;outline:none;color:#ffffff;font-family:Nunito,sans-serif;font-size:12px;font-weight:300;width:100%;height:100%;padding:0 3px;caret-color:rgba(180,150,80,0.9);text-align:left';
+    rfo.appendChild(ri); svg.appendChild(rfo);
+
+    // Cell inputs for each column
+    for (let ci = 0; ci < colCount; ci++) {
+      const cellX = x + rowLabelW + ci*colW;
+      svg.appendChild(mkEl('rect',{
+        x:cellX+0.5, y:rowY+0.5, width:colW-1, height:ROW_H-1,
+        fill:CELL_FILL, stroke:'none'
+      }));
+      const cfo2 = document.createElementNS(NS,'foreignObject');
+      cfo2.setAttribute('x', cellX+1); cfo2.setAttribute('y', rowY+1);
+      cfo2.setAttribute('width', colW-2); cfo2.setAttribute('height', ROW_H-2);
+      const ci2 = document.createElement('input');
+      ci2.type='text'; ci2.id=`${inputPrefix}-${r}-${ci}`;
+      ci2.style.cssText='background:none;border:none;outline:none;color:#ffffff;font-family:Nunito,sans-serif;font-size:12px;font-weight:300;width:100%;height:100%;padding:0 2px;caret-color:rgba(180,150,80,0.9);text-align:center';
+      cfo2.appendChild(ci2); svg.appendChild(cfo2);
+    }
+  }
+  return tblY + totalH;
+}
+
+// ── Right-side circle label radius
+const RIGHT_EDGE_APPROX = CX + OUTER_R + LABEL_R*0.18 + 28;
+
+// ── Weekly Goals table ──────────────────────
+const RPANEL_X  = RIGHT_EDGE_APPROX + 18;
+const RPANEL_W  = SVG_W - RPANEL_X - 18;
+const RPANEL_Y  = topY - 2;  // align top with Daily Goals title
+const weeklyBottom = drawTable({
+  title: 'WEEKLY GOALS',
+  x: RPANEL_X, y: RPANEL_Y,
+  w: RPANEL_W,
+  colHeaders: ['W1','W2','W3','W4','W5','W6','W7','W8','W9','W10','W11','W12'],
+  numRows: 8,
+  inputPrefix: 'wg',
+  rowLabelW: 80
+});
+
+// ── Monthly Goals table ─────────────────────
+const monthlyY = weeklyBottom + PANEL_GAP + 10;
+drawTable({
+  title: 'MONTHLY GOALS',
+  x: RPANEL_X, y: monthlyY,
+  w: RPANEL_W,
+  colHeaders: ['Notes'],
+  numRows: 8,
+  inputPrefix: 'mg',
+  rowLabelW: 70
+});
+
+// ═══════════════════════════════════════════
+//  DOWNLOAD
+// ═══════════════════════════════════════════
+function resetAll() {
+  if (!confirm('Reset all data? This cannot be undone.')) return;
+  try { localStorage.removeItem(LS_KEY); } catch(e){}
+  // clear circle
+  dailyState.forEach((row,g)=>row.forEach((_,d)=>{ dailyState[g][d]=0; const p=document.querySelector('[data-g="'+g+'"][data-d="'+d+'"]'); if(p) p.setAttribute('fill',FILLS[0]); }));
+  // clear inputs
+  document.querySelectorAll('input[id^="gi-"],input[id^="wg-"],input[id^="mg-"]').forEach(e=>e.value='');
+  const mt=document.getElementById('month-text'); if(mt) mt.textContent='Month Of';
+  const ms=document.getElementById('month-select'); if(ms) ms.selectedIndex=0;
+  const yf=document.getElementById('year-field'); if(yf) yf.value='2026';
+}
+
+function collectInputs(prefix, rows, cols) {
+  const out = [];
+  for (let r=0;r<rows;r++){
+    const row=[];
+    const rl=document.getElementById(`${prefix}-rl-${r}`);
+    row.push(rl?rl.value:'');
+    for(let c=0;c<cols;c++){
+      const inp=document.getElementById(`${prefix}-${r}-${c}`);
+      row.push(inp?inp.value:'');
+    }
+    out.push(row);
+  }
+  return out;
+}
+
+function downloadFile() {
+  const goals=Array.from({length:NUM_GOALS},(_,i)=>{const e=document.getElementById(`gi-${i}`);return e?e.value:'';});
+  const mt=document.getElementById('month-text');
+  const yf=document.getElementById('year-field');
+  const month=mt?mt.textContent:'Month Of';
+  const year=yf?yf.value:'2026';
+  const wgData=collectInputs('wg',8,12);
+  const mgData=collectInputs('mg',6,1);
+
+  const restore=`<script>(function(){
+var S=${JSON.stringify(dailyState)};
+var G=${JSON.stringify(goals)};
+var M=${JSON.stringify(month)};
+var Y=${JSON.stringify(year)};
+var WG=${JSON.stringify(wgData)};
+var MG=${JSON.stringify(mgData)};
+var F=['rgba(255,255,255,0.045)','#4a7fa5','#b55c6e','#c9963a','#4a4f5c'];
+function go(){
+  var mt=document.getElementById('month-text'),yf=document.getElementById('year-field'),ms=document.getElementById('month-select');
+  if(mt)mt.textContent=M; if(yf)yf.value=Y;
+  if(ms)for(var i=0;i<ms.options.length;i++){if(ms.options[i].text===M){ms.selectedIndex=i;break;}}
+  for(var i=0;i<G.length;i++){var e=document.getElementById('gi-'+i);if(e)e.value=G[i];}
+  document.querySelectorAll('[data-g][data-d]').forEach(function(e){
+    var g=+e.getAttribute('data-g'),d=+e.getAttribute('data-d');
+    if(S[g]&&S[g][d])e.setAttribute('fill',F[S[g][d]]);
+  });
+  WG.forEach(function(row,r){
+    var rl=document.getElementById('wg-rl-'+r); if(rl)rl.value=row[0]||'';
+    for(var c=0;c<12;c++){var e=document.getElementById('wg-'+r+'-'+c);if(e)e.value=row[c+1]||'';}
+  });
+  MG.forEach(function(row,r){
+    var rl=document.getElementById('mg-rl-'+r); if(rl)rl.value=row[0]||'';
+    var e=document.getElementById('mg-'+r+'-0'); if(e)e.value=row[1]||'';
+  });
+}
+document.readyState==='loading'?document.addEventListener('DOMContentLoaded',function(){setTimeout(go,150);}):setTimeout(go,150);
+})();<\/script>`;
+
+  const html='<!DOCTYPE html>'+document.documentElement.outerHTML.replace('</body>',restore+'</body>');
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob([html],{type:'text/html'}));
+  a.download='habit-tracker.html';
+  document.body.appendChild(a);a.click();
+  document.body.removeChild(a);URL.revokeObjectURL(a.href);
+}
+</script>
+</body>
+</html>
